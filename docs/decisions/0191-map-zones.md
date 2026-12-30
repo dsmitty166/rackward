@@ -44,6 +44,12 @@ without a step to undo. Assigning a device, creating, removing or
 locking a zone, and **Undo** take turns: each starts from what came of
 the one before it.
 
+A card can stand on a zone without belonging to it. **View → Devices not in
+a zone** points out every device that has none and fades the rest. Cards that
+stand on a zone's frame say so and come first when stepping through them, and
+each step opens the device's panel to set its zone. Wi-Fi-only devices aren't
+listed, because they follow their access point.
+
 Moving a card across a border leaves its membership alone. The assignment
 follows the device ID through port changes and temporary absences.
 Wi-Fi-only devices follow their current access point (0054). Roaming
