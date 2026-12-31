@@ -12,6 +12,8 @@ source carries; set it to the new number with the release's section.
   without an API or something you haven't bought yet, or give a discovered address a name, a description and who to ask. A planned address isn't offered as free any more, and the page tells you when
   something shows up on it. It is kept in Rackward only: your router and DHCP server aren't changed, and a scan never touches what you wrote. API tokens and AI assistants see the name and
   whether it's planned, nothing else. (Contributed by dsmitty166.)
+- **IP addresses: name a subnet.** Give one that has no name a name, or change one that says little, like "dhcp": click the pencil next to it under *Subnets*. Empty the field to go back to the name its
+  source gives it. Nothing changes on your router. (Contributed by dsmitty166.)
 
 ## v1.36.0 — 2026-12-31
 
