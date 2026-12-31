@@ -5,10 +5,10 @@ import type { DeviceNode } from "./DeviceNodeView";
 import type { InTurn } from "./turns";
 import type { MapEdge } from "./edges";
 import { Icon } from "./Icons";
-import { t } from "./i18n";
-import { NODE_H, NODE_W } from "./layout";
+import { t, tn } from "./i18n";
+import { NODE_H, NODE_W, PILL_W } from "./layout";
 import { CablePorts } from "./LinkEdgeView";
-import { around, assignZone, editZone, moveZone, removeZone, spotInZone, zoneConnections, zoneFrames, zoneNodeID, zonePath, zoneTree, type ZoneMotion } from "./mapZones";
+import { ancestors, around, assignZone, editZone, insertZone, moveZone, removeZone, spotInZone, zoneConnections, zoneFrames, zoneNodeID, zonePath, zoneTree, type ZoneMotion } from "./mapZones";
 import { useCanEdit } from "./role";
 import type { Box } from "./snap";
 import { ZoneEditor } from "./ZoneEditor";
@@ -43,14 +43,16 @@ interface Options {
   inTurn: InTurn;
   /** Whether it was saved. If not, the map is back to what the server has. */
   commit: (zones: MapZone[], moved: Map<string, Point>, label: string, followers?: Map<string, Point>) => Promise<boolean>;
+  onCleared: (what: string) => void; // cards made way for a new zone
 }
 
 /** Frames are a projection of the device layout. Only a completed edit reaches the store. */
-export function useMapZones({ topo, cards, collapsed, onFold, stand, selected, problem, issues, clearSelection, boxOf, fullBoxOf, hiddenWiFi, onUnread, inTurn, commit }: Options) {
+export function useMapZones({ topo, cards, collapsed, onFold, stand, selected, problem, issues, clearSelection, boxOf, fullBoxOf, hiddenWiFi, onUnread, inTurn, commit, onCleared }: Options) {
   const flow = useReactFlow();
   const edits = useCanEdit();
   const zones = topo?.zones ?? EMPTY;
   const [draft, setDraft] = useState<MapZone | null>(null);
+  const [failed, setFailed] = useState<{ id: string; why: string } | null>(null); // the zone that couldn't be saved
   const [motion, setMotion] = useState<ZoneMotion | null>(null);
   const [inspection, inspect] = useState<Inspection | null>(null);
   const wifi = useMemo(() => {
@@ -118,22 +120,87 @@ export function useMapZones({ topo, cards, collapsed, onFold, stand, selected, p
     setDraft({ id, name: "", members: ids, color: "blue", x: Math.round(p.x - 180), y: Math.round(p.y - 100),
       w: 360, h: 200, locked: false });
   };
-  const put = async (z: MapZone) => {
+  // What was measured before a card was hidden can be out of date: lists or real fronts turned on since, more room for one.
+  const now = (c: DeviceNode) => boxOf(c.hidden || tree.hidden.has(c.id) ? { ...c, measured: undefined } : c);
+  // Every card counts for what is free, also what this browser hides now: the View menu's choices, collapsed zones,
+  // Wi-Fi devices. Not those drawn in another card, such as a controller in its server's.
+  const everyCard = (unseen: HiddenWiFi) => {
+    const at = new Map(cards.filter((c) => stand(c.id) === c.id).map((c) => [c.id, now(c)]));
+    const aps = new Map(wifi);
+    for (const [k, { ap, box }] of unseen) if (!at.has(k)) (at.set(k, box), aps.set(k, ap));
+    return { at, aps };
+  };
+  const put = async (z: MapZone, unseen: HiddenWiFi) => {
     const old = zones.find((p) => p.id === z.id);
+    const { at, aps } = everyCard(unseen);
     // Initial placement encloses the assigned cards wherever they already are.
-    const drawn = new Map(shown.filter((n) => !n.hidden).map((n) => [n.id, boxOf(n)])); // `boxes` has none without a zone or the editor
-    if (!old || !old.members.length) z = { ...z, ...around(z.members.flatMap((id) => drawn.get(id) ?? []), z) };
+    if (!old?.members.length) z = { ...z, ...around(z.members.flatMap((id) => at.get(id) ?? []), z) };
     const pins = new Map<string, Point>();
-    let row = 0;
+    const isIn = z.members.filter((id) => at.has(id));
+    // For a client's place in a zone with a new frame only what is in it counts: the rest makes way for it below.
+    const there = old?.members.length ? zones : zones.filter((q) => ancestors(zones, q.id).some((p) => p.id === z.id));
+    const inside = new Set(old && tree.contents.get(z.id));
+    const counts = (k: string) => !!old?.members.length || inside.has(k) || isIn.includes(k) || isIn.includes(aps.get(k) ?? "");
     for (const id of z.members) {
       if (old?.members.includes(id)) continue;
       const n = topo?.nodes.find((n) => n.id === id);
       if (!n || n.wifi_only) continue;
-      // Pin the current automatic position in the same edit. A folded client
-      // with no place of its own gets one in the zone when it unfolds.
-      pins.set(id, positions.get(id) ?? n.position ?? { x: z.x + 18, y: z.y + 68 + row++ * (NODE_H + 16) });
+      let p = positions.get(id) ?? n.position;
+      // A client that leaves its fold gets a card of its own, in a free place in the zone.
+      if (stand(id).startsWith("fold:")) {
+        const size = { w: NODE_W, h: NODE_H };
+        if (n.position) at.set(id, { ...n.position, ...size });
+        p = spotInZone(editZone(there, { ...z, members: isIn, parent: old?.members.length ? z.parent : undefined }), z.id, id,
+          new Map([...at].filter(([k]) => k === id || counts(k))), size, aps, false) ?? n.position;
+        if (p) at.set(id, { ...p, ...size });
+        isIn.push(id);
+      }
+      // Pin the current automatic position in the same edit.
+      pins.set(id, p ?? { x: z.x + 18, y: z.y + 68 });
     }
-    return save(editZone(zones, z), old ? t("Edited {name}", { name: z.name }) : t("Created {name}", { name: z.name }), pins);
+    const label = old ? t("Edited {name}", { name: z.name }) : t("Created {name}", { name: z.name });
+    if (old?.members.length) return save(editZone(zones, z), label, pins);
+
+    // Its frame is new, so whatever stands there without belonging to it makes way, in the same edit.
+    // A card of folded clients gets wider when one of them leaves it: "10 clients", "9 more clients".
+    for (const c of cards) if (c.data.fold) at.set(c.id, { ...at.get(c.id)!, w: Math.max(PILL_W, boxOf(c).w) });
+    let { zones: next, by } = insertZone(zones, z, at, aps);
+    // A real front grows when it moves, or what was below it does. That can push out more, and free the next front.
+    const grown = new Set<string>();
+    for (;;) {
+      const grows = cards.filter((c) => {
+        const me = at.get(c.id), full = fullBoxOf(c);
+        return me && full.h > me.h && !grown.has(c.id) && (by.has(c.id) || [...by.keys()].some((k) => {
+          const b = at.get(k); // none for a device of a zone that isn't on the map now
+          return b && b.y > me.y && b.y < me.y + full.h + 44 && b.x < full.x + full.w && full.x < b.x + b.w;
+        }));
+      });
+      if (!grows.length) break;
+      for (const c of grows) (grown.add(c.id), at.set(c.id, fullBoxOf(c)));
+      ({ zones: next, by } = insertZone(zones, z, at, aps));
+    }
+    const followers = new Map<string, Point>();
+    const to = (p: Point, d: Point) => ({ x: p.x + d.x, y: p.y + d.y });
+    for (const [id, d] of by) {
+      // A card of folded clients is saved as one of them: not one that has just joined the zone.
+      const fold = cards.find((c) => c.id === id)?.data.fold;
+      const rest = fold?.ids.filter((k) => !z.members.includes(k)).map((k) => topo!.nodes.find((n) => n.id === k)!);
+      const key = rest ? (rest.find((n) => n.position) ?? rest[0])?.id : id;
+      const p = positions.get(id);
+      if (!key || !p || wifi.has(id)) continue;
+      pins.set(key, to(p, d));
+      if (key !== id) followers.set(id, to(p, d));
+    }
+    for (const c of cards) {
+      const d = by.get(wifi.get(c.id) ?? "");
+      if (d) followers.set(c.id, to(c.position, d));
+    }
+    if (!(await save(next, label, pins, followers))) return false;
+    const n = cards.filter((c) => !c.hidden && (by.has(c.id) || followers.has(c.id))).length;
+    if (n) onCleared(old
+      ? tn(n, "Moved {n} card out of the way of {zone}", "Moved {n} cards out of the way of {zone}", { zone: z.name })
+      : tn(n, "Created {zone} and moved {n} card out of its way", "Created {zone} and moved {n} cards out of its way", { zone: z.name }));
+    return true;
   };
   const drop = async (id?: string) => {
     const current = zones.find((z) => z.id === id);
@@ -154,13 +221,8 @@ export function useMapZones({ topo, cards, collapsed, onFold, stand, selected, p
     const followers = new Map<string, Point>();
     if (was) moved.set(id, was);
     if (target) {
-      // Every card counts, also what this browser hides now: the View menu's choices, collapsed zones, Wi-Fi devices.
-      // Not those drawn in another card, such as a controller in its server's, unless it is the one to move.
-      // What was measured before a card was hidden can be out of date: lists or real fronts turned on since, more room for one.
-      const now = (c: DeviceNode) => boxOf(c.hidden || tree.hidden.has(c.id) ? { ...c, measured: undefined } : c);
-      const full = new Map(cards.filter((c) => stand(c.id) === c.id || c.id === id).map((c) => [c.id, now(c)]));
-      const aps = new Map(wifi);
-      for (const [k, { ap, box }] of unseen) if (!full.has(k)) (full.set(k, box), aps.set(k, ap));
+      const { at: full, aps } = everyCard(unseen);
+      if (card) full.set(id, now(card)); // also when it was drawn in its server's card
       if (was && !card) full.set(id, { ...was, w: NODE_W, h: NODE_H }); // folded into a client card
       const spot = spotInZone(zones, target.id, id, full, card ? now(card) : { w: NODE_W, h: NODE_H }, aps, !!card && stand(id) === id, card && fullBoxOf(card));
       if (spot) {
@@ -179,32 +241,44 @@ export function useMapZones({ topo, cards, collapsed, onFold, stand, selected, p
   // The latest ones: the zones can change while an edit waits for its turn, and while the hidden Wi-Fi devices are read.
   const latest = useRef({ place, put, drop, lock });
   latest.current = { place, put, drop, lock };
-  const apply = (z: MapZone) => {
-    setDraft(null);
-    void inTurn(() => latest.current.put(z));
-  };
   const remove = () => {
     const id = draft?.id;
     setDraft(null);
     void inTurn(() => latest.current.drop(id));
   };
+  /** Where the hidden Wi-Fi devices are. Undefined when that can't be read: a card could land on one of them, unseen, so
+   * the edit isn't made and `sorry` says so. */
+  const look = async (ready: () => Promise<boolean>, sorry: string): Promise<HiddenWiFi | undefined> => {
+    try {
+      const unseen = await hiddenWiFi();
+      return (await ready()) ? unseen : undefined;
+    } catch (e) {
+      onUnread(e, sorry);
+      return undefined;
+    }
+  };
+  const apply = (z: MapZone) => {
+    setDraft(null);
+    setFailed(null);
+    void inTurn(async (ready) => {
+      const old = zones.find((p) => p.id === z.id);
+      const places = !old?.members.length || z.members.some((id) => !old.members.includes(id)); // not for another name or color
+      const unread = t("Rackward couldn't check where the hidden Wi-Fi devices are, so {zone} wasn't saved. Try again, or reload the page if it keeps failing.", { zone: z.name });
+      const unseen = places ? await look(ready, unread) : new Map();
+      if (unseen && (await latest.current.put(z, unseen))) return true;
+      // Open again, to try once more with what was filled in.
+      setFailed({ id: z.id, why: unseen ? t("Rackward couldn't save {zone}. Try again, or reload the page if it keeps failing.", { zone: z.name }) : unread });
+      setDraft((d) => d ?? z);
+      return false;
+    });
+  };
   /** Assigns one device from its panel, which stays open. Its card moves only when it isn't in the zone yet. One after
    * another, each from where the one before left the map. What was done, once it is saved. */
   const assign = (id: string, to?: string) => inTurn(async (ready) => {
-    let unseen: HiddenWiFi = new Map();
-    if (to) {
-      try {
-        unseen = await hiddenWiFi();
-      } catch (e) {
-        // Without them the card could land on one of them, unseen.
-        const n = topo?.nodes.find((n) => n.id === id);
-        onUnread(e, t("Rackward couldn't check where the hidden Wi-Fi devices are, so {name} wasn't moved. Try again, or reload the page if it keeps failing.",
-          { name: n?.name || n?.mgmt_ip || t("a device") }));
-        return;
-      }
-      if (!(await ready())) return;
-    }
-    return latest.current.place(id, to, unseen);
+    const n = topo?.nodes.find((n) => n.id === id);
+    const unseen = to ? await look(ready, t("Rackward couldn't check where the hidden Wi-Fi devices are, so {name} wasn't moved. Try again, or reload the page if it keeps failing.",
+      { name: n?.name || n?.mgmt_ip || t("a device") })) : new Map();
+    return unseen && latest.current.place(id, to, unseen);
   });
   /** What a device's panel shows. Undefined when there is nothing to say: it isn't on the map, or a viewer's map has no zones. */
   const zoneOf = (id: string): Omit<DeviceZone, "onSet" | "onNew"> | undefined => {
@@ -290,6 +364,6 @@ export function useMapZones({ topo, cards, collapsed, onFold, stand, selected, p
   return {
     create, assign, zoneOf, tree, wifi, shown, boxes, bounds, render, inspection, follow, restore, banner,
     editor: edits && draft && <ZoneEditor draft={draft} zones={zones} devices={topo?.nodes.filter((n) => !n.wifi_only) ?? []}
-      onSave={apply} onClose={() => setDraft(null)} onRemove={remove} />,
+      error={failed?.id === draft.id ? failed.why : undefined} onSave={apply} onClose={() => (setDraft(null), setFailed(null))} onRemove={remove} />,
   };
 }
