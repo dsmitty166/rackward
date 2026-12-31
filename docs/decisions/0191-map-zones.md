@@ -30,11 +30,39 @@ stands in the frame, outside the zones nested in it. The frame grows only
 when it has no room left, and then over as little as it can. Choosing
 **No zone** leaves the card in place.
 
-The place is free of every card, also of those this browser doesn't show:
-hidden clients and Wi-Fi devices, and what is in a collapsed zone, at the size
-it will be drawn. A device that was drawn in another card, such as a client in
-a folded group, only gets its earlier place back if that is still free. If the change can't be saved, the
-map goes back to what it was, without a step to undo.
+The place is free of every card, also of those this browser doesn't
+show: hidden clients and Wi-Fi devices, and what is in a collapsed zone,
+at the size it will be drawn. A device that was drawn in another card,
+such as a client in a folded group, only gets its earlier place back if
+that is still free. A real front (decision 0195) that is small now, for
+want of room below it, gets a place with room for all of it. If there is
+none, it goes where it fits as it is. If the hidden Wi-Fi devices can't
+be read, even on a second try, nothing changes and the map says so.
+
+If a change can't be saved, the map goes back to what the server has,
+without a step to undo. Assigning a device, creating, removing or
+locking a zone, and **Undo** take turns: each starts from what came of
+the one before it.
+
+A new zone's frame goes round its devices where they stand. Whatever else is
+in it makes way, to the nearest free place outside, and the same goes when
+an empty zone gets its first devices in the editor. Another zone moves as a
+whole, and an access point takes its Wi-Fi devices along. A device of the
+surrounding zone stays in that one if there is room. If the surrounding zone
+grows with the new one, what it newly covers makes way too. Locked zones and
+the devices directly in them stay. A real front that gets more room by this
+counts at its full size (0195). The same **Undo** takes back the zone and
+these moves. Later edits, moves and resizing leave other cards alone. If it
+can't be saved, its editor opens again with what was filled in, and says why.
+
+The automatic place of an access point's Wi-Fi devices is clear of the zones
+the access point isn't in.
+
+A card can still end up on a zone without belonging to it. **View → Devices
+not in a zone** points out every device that has none and fades the rest.
+Cards that stand on a zone's frame say so and come first when stepping
+through them, and each step opens the device's panel to set its zone.
+Wi-Fi-only devices aren't listed, because they follow their access point.
 
 Moving a card across a border leaves its membership alone. The assignment
 follows the device ID through port changes and temporary absences.

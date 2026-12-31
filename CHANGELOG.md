@@ -6,6 +6,18 @@ and uses the section as the release notes, and the app shows it under *What's ne
 (decision 0034). Work not released yet goes under *Unreleased*. The `VERSION` file is the number a build from
 source carries; set it to the new number with the release's section.
 
+## Unreleased
+
+- **Zones and Wi-Fi devices leave room for the tall real fronts:** a switch with its real front can no longer grow over a neighbouring device after you put it in a zone, when there is a
+  place where it fits. A front above a zone it isn't in stays clear of that zone's frame. Wi-Fi devices no longer take the room of a front, which made it shrink. A device put in a collapsed
+  zone no longer lands on a server whose lists were turned on while the zone was collapsed. (Contributed by dsmitty166.)
+- **A zone change that can't be saved leaves nothing behind:** it is no longer half saved along with the next change. When Rackward can't check where the hidden Wi-Fi devices are, it tries
+  once more, and then says so instead of putting a card on top of one. *Undo* waits for a change that is still being saved. (Found by Eltarius, contributed by dsmitty166.)
+- **Find the devices that aren't in a zone:** *View → Devices not in a zone* points them out and fades the rest. Cards that only stand on top of a zone are marked "Not in Rack 01" and come first.
+  Step through them with the arrows and set each one's zone in its panel. (Contributed by dsmitty166.)
+- **A new zone makes room for itself:** devices that stand in its frame without belonging to it move to the nearest free place outside, and one Undo takes it all back. Another zone in the way moves as a whole, and locked ones stay.
+  Wi-Fi devices that the map places itself keep clear of zones their access point isn't in. (Contributed by dsmitty166.)
+
 ## v1.36.0 — 2026-12-31
 
 - **Rackward is on Discord:** a help forum, a place to show your setup, and a channel for trying new things on your own gear. [Join the server](https://discord.gg/JwuEU7hmTB).
